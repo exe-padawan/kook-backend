@@ -1,9 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client"
   output   = "../generated/prisma"
@@ -15,17 +9,55 @@ datasource db {
 }
 
 // ============================================
+// Enums
+// ============================================
+enum SubscriptionStatus {
+  ACTIVE
+  PAUSED
+  EXPIRED
+  CANCELLED
+}
+
+enum MealCreditStatus {
+  UNUSED
+  USED
+  SKIPPED
+  EXPIRED
+}
+
+enum OrderStatus {
+  SCHEDULED
+  LOCKED
+  CANCELLED
+  DELIVERED
+}
+
+enum WalletTransactionType {
+  CREDIT
+  DEBIT
+}
+
+enum WalletTransactionReason {
+  SKIP
+  REFUND
+  PAYMENT
+}
+
+// ============================================
 // User Model
 // ============================================
 model User {
   id        String   @id @default(uuid()) @db.Uuid
   phone     String   @unique @db.VarChar(20)
-  email     String?  @unique @db.VarChar(255)
+  email     String?  @db.VarChar(255)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relations
-  locations UserLocation[]
+  locations     UserLocation[]
+  subscriptions Subscription[]
+  mealCredits   MealCredit[]
+  wallet        Wallet?
 
   @@index([phone])
   @@index([email])
@@ -36,43 +68,172 @@ model User {
 // UserLocation Model
 // ============================================
 model UserLocation {
-  id           String   @id @default(uuid()) @db.Uuid
-  userId       String   @map("user_id") @db.Uuid
-  latitude     Decimal  @db.Decimal(10, 8)
-  longitude    Decimal  @db.Decimal(11, 8)
-  addressLine1 String?  @map("address_line_1") @db.VarChar(255)
-  addressLine2 String?  @map("address_line_2") @db.VarChar(255)
-  city         String?  @db.VarChar(100)
-  state        String?  @db.VarChar(100)
-  postalCode   String?  @map("postal_code") @db.VarChar(20)
-  country      String?  @db.VarChar(100)
-  label        String?  @db.VarChar(50) // e.g., "home", "work", "other"
-  isDefault    Boolean  @default(false) @map("is_default")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  latitude  Decimal  @db.Decimal(10, 8)
+  longitude Decimal  @db.Decimal(11, 8)
+  label     String?  @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relations
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
-  @@index([latitude, longitude])
   @@map("user_locations")
+}
+
+// ============================================
+// Plan Model
+// ============================================
+model Plan {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @db.VarChar(255)
+  description String?  @db.Text
+  price       Decimal  @db.Decimal(10, 2)
+  duration    Int // duration in days
+  mealCount   Int      @map("meal_count") // number of meals per plan
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  subscriptions Subscription[]
+
+  @@index([isActive])
+  @@map("plans")
+}
+
+// ============================================
+// Subscription Model
+// ============================================
+model Subscription {
+  id        String             @id @default(uuid()) @db.Uuid
+  userId    String             @map("user_id") @db.Uuid
+  planId    String             @map("plan_id") @db.Uuid
+  status    SubscriptionStatus @default(ACTIVE)
+  startDate DateTime           @map("start_date")
+  endDate   DateTime           @map("end_date")
+  createdAt DateTime           @default(now()) @map("created_at")
+  updatedAt DateTime           @updatedAt @map("updated_at")
+
+  // Relations
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan        Plan         @relation(fields: [planId], references: [id])
+  mealCredits MealCredit[]
+
+  @@index([userId])
+  @@index([planId])
+  @@index([status])
+  @@index([userId, status])
+  @@map("subscriptions")
+}
+
+// ============================================
+// MealCredit Model
+// ============================================
+model MealCredit {
+  id             String           @id @default(uuid()) @db.Uuid
+  subscriptionId String           @map("subscription_id") @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  status         MealCreditStatus @default(UNUSED)
+  scheduledDate  DateTime         @map("scheduled_date") // the date this credit is for
+  validFrom      DateTime         @map("valid_from")
+  validUntil     DateTime         @map("valid_until")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  // Relations
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order        Order?
+
+  @@index([subscriptionId])
+  @@index([userId])
+  @@index([status])
+  @@index([userId, status])
+  @@index([scheduledDate])
+  @@map("meal_credits")
+}
+
+// ============================================
+// Order Model
+// ============================================
+model Order {
+  id            String      @id @default(uuid()) @db.Uuid
+  mealCreditId  String      @unique @map("meal_credit_id") @db.Uuid
+  status        OrderStatus @default(SCHEDULED)
+  scheduledDate DateTime    @map("scheduled_date")
+  deliveredAt   DateTime?   @map("delivered_at")
+  cancelledAt   DateTime?   @map("cancelled_at")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  // Relations
+  mealCredit MealCredit @relation(fields: [mealCreditId], references: [id], onDelete: Cascade)
+
+  @@index([mealCreditId])
+  @@index([status])
+  @@index([scheduledDate])
+  @@map("orders")
+}
+
+// ============================================
+// Wallet Model
+// ============================================
+model Wallet {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @map("user_id") @db.Uuid
+  balance   Decimal  @default(0) @db.Decimal(10, 2)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+
+  @@index([userId])
+  @@map("wallets")
+}
+
+// ============================================
+// WalletTransaction Model
+// ============================================
+model WalletTransaction {
+  id        String                  @id @default(uuid()) @db.Uuid
+  walletId  String                  @map("wallet_id") @db.Uuid
+  type      WalletTransactionType
+  reason    WalletTransactionReason
+  amount    Decimal                 @db.Decimal(10, 2)
+  balanceAfter Decimal              @map("balance_after") @db.Decimal(10, 2)
+  notes     String?                 @db.Text
+  createdAt DateTime                @default(now()) @map("created_at")
+
+  // Relations
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId])
+  @@index([type])
+  @@index([reason])
+  @@index([createdAt])
+  @@map("wallet_transactions")
 }
 
 // ============================================
 // OtpRequest Model
 // ============================================
 model OtpRequest {
-  id         String   @id @default(uuid()) @db.Uuid
-  phone      String   @db.VarChar(20)
-  hashedOtp  String   @map("hashed_otp") @db.VarChar(255)
-  expiresAt  DateTime @map("expires_at")
-  verified   Boolean  @default(false)
-  attempts   Int      @default(0)
-  createdAt  DateTime @default(now()) @map("created_at")
+  id        String   @id @default(uuid()) @db.Uuid
+  phone     String   @db.VarChar(20)
+  hashedOtp String   @map("hashed_otp") @db.VarChar(255)
+  expiresAt DateTime @map("expires_at")
+  used      Boolean  @default(false)
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@index([phone])
-  @@index([phone, verified])
+  @@index([phone, used])
   @@index([expiresAt])
   @@map("otp_requests")
 }
+
